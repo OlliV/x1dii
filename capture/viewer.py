@@ -214,6 +214,7 @@ class App:
         self._recover_until = 0.0
         self.capturing = False
         self.disconnected = True
+        self._caffeinate = None          # holds the Mac's display awake while connected
         self.cam = None
         self.session_ok = False
         self._establishing = False              # a session replay is running
@@ -1679,6 +1680,7 @@ class App:
                     self.root.after(0, lambda m=mode, v=now: self._apply_camera_state(m, v))
             except Exception as e:
                 self._mark_lost("stats: %s" % type(e).__name__)
+            self._hold_display_awake(self.running and not self.disconnected)
 
             now = time.time()
             fps = sum(1 for t in self.times if t >= now - 2.0) / 2.0
@@ -1702,6 +1704,32 @@ class App:
             self.root.after(0, lambda b=batt: self._draw_battery(b))
             self._log("fps=%.1f frames=%d drops=%d state=%s mode=%r"
                       % (fps, self._frames_seen, self.drops, state, mode))
+
+    def _hold_display_awake(self, hold):
+        """Keep the Mac's display from sleeping while a camera is tethered.
+
+        -w ties caffeinate to this process, so the assertion cannot outlive a crash or a
+        kill that skips on_close.
+        """
+        proc = self._caffeinate
+        held = proc is not None and proc.poll() is None
+        if hold and not held:
+            try:
+                self._caffeinate = subprocess.Popen(
+                    ["/usr/bin/caffeinate", "-d", "-w", str(os.getpid())],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL)
+                self._log("display sleep: prevented")
+            except OSError as e:
+                self._log("display sleep: caffeinate failed: %s" % e)
+        elif held and not hold:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            self._caffeinate = None
+            self._log("display sleep: allowed")
 
     def _say(self, text):
         """Update the status line from any thread.
@@ -1760,6 +1788,7 @@ class App:
         skipping the goodbye, so after the timeout the camera is simply left alone.
         """
         self.running = False
+        self._hold_display_awake(False)
         if self._rec:
             self._rec.close()
         self._stop_player(wait=0.5)
