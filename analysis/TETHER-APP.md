@@ -22,6 +22,7 @@ split is deliberate — Tk's photo path is slow enough to make the controls feel
 | Lens | read only: name, focal length (zoom range and current), focus near to ∞, live |
 | Focus stack | its menu: on/off, then frames (2–1000), step (Extra small…Extra large) and direction (infinity / near / symmetric); the tile shows e.g. `3 × XS → ∞` |
 | `☐ Live view` | switch the preview on or off — see below |
+| Click on the preview | zoom about 8× there, drag to look around, click for the whole frame |
 | `☑ Save to` + folder | also pull the full-res `.3FR` to the chosen folder |
 | footer | status · Captures (reopens the gallery) · exposure mode · battery |
 

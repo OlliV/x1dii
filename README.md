@@ -23,6 +23,10 @@ It still shows the speed the camera has metered.
 The camera can't do both at once: it will not fire from its body or cable while the preview
 is streaming. Phocus works the same way.
 
+**Zoom the live view to focus.** Click the preview to zoom in about 8× around that spot, which
+makes manual focus much easier. Drag to look around, and click again for the whole frame. It
+takes about a second to switch. Taking a picture goes back to the whole frame first.
+
 **Save to a folder.** Each full 50 MP `.3FR` is downloaded straight over USB into the folder you
 pick, as well as being written to the card.
 
@@ -102,6 +106,7 @@ app can be run without the mouse.
 | `S` | show or hide the scopes |
 | `Z` | vectorscope 1× / 2× |
 | click / drag / scroll | in the captures window: zoom to 100%, look around, fit again |
+| click / drag | in the live preview: zoom in about 8× at that spot, look around, back to the whole frame |
 
 The live preview is a separate player window and keeps its own keys.
 

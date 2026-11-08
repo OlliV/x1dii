@@ -200,6 +200,34 @@ Confirmed preconditions the body enforces, all of which look identical from the 
 screen off, a settings menu open, or the sensor too hot. Only a power cycle reliably
 clears the last one.
 
+## 5d. Zoom
+
+The stream can show a magnified part of the frame, chosen by the host. Recovered from Phocus
+(`CCameraDeviceVideo::ChangeMode`) and confirmed on the camera with
+[`liveview_zoom.py`](../tools/liveview_zoom.py) on firmware 1.5.2.
+
+```
+zoom in   op 1 / 0x0007   0d 00 <point u32 LE> 00 00 00 00    ack 0
+zoom out  op 1 / 0x0007   0c 00 00 00 00 00 00 00 00 00       ack 0
+move      op 3 / 0x0050   "I1,<point>" (ZoomPoint)            ack 0, only while zoomed
+
+point = (round(y * 10000) << 16) | round(x * 10000)           x, y from 0.0 to 1.0
+```
+
+Measured by locating zoomed frames inside the whole frame:
+
+* The point is the **centre** of the zoomed area; x is the low half.
+* The magnification is about **8×** (8.0-8.25) and fixed. `LiveVideoZoom` (0x0085) and
+  `LiveVideoZoomFactor` (0x0087) answer empty on this body.
+* The area stops at the frame edge: a position of 1.0 lands at about 0.94.
+* **The frame stays 2756×2064.** Phocus treats a height under 1000 as "zoomed", but that never
+  happens here, so nothing in the `LIVE` header shows the mode and a client has to track it.
+* Zooming in or out restarts the encoder: a new SPS arrives about 1 s later, and the rate
+  dips meanwhile. A move has no such cost, and the stream holds about 23 fps.
+* `ZoomPoint` keeps its last value across live view sessions, and zooming in overwrites it.
+* The SPS is sent only when the encoder starts. Later keyframes do not repeat it, so a
+  client decoding from a later keyframe has to keep the one it saw.
+
 ## 6. Rough edges
 
 * ~~**~11 fps.**~~ Fixed: that was the length-field bug in §2, not read throughput.

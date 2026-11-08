@@ -48,12 +48,16 @@ from lib import params             # noqa: E402
 import widgets as ui                # noqa: E402
 import gallery                      # noqa: E402
 import scopes                       # noqa: E402
+import preview_zoom                 # noqa: E402
 
 import usb.core                    # noqa: E402  must come after hbctl
 
 QUEUE_MAX = 8
 BTN_ORANGE = "#F57513"        # Hasselblad's release-button orange
 RELEASE = 58                  # the release's size: the tiles' height, so the row is no taller
+MOUSE_POLL = 1 / 60           # how often the pointer is looked at, for clicks on the preview
+ZOOM_MOVE_INTERVAL = 0.12     # seconds between pans: sending them faster costs frame rate
+ZOOM_SWITCH_SECONDS = 1.2     # the stream takes about a second to change between views
 
 # Where captures are kept unless the user picks somewhere else. ~/Pictures is the macOS
 # convention for this, and the folder is created on first run rather than assumed.
@@ -223,6 +227,7 @@ class App:
         self.player = None                      # ffplay, running only while live view is
         self._player_lock = threading.Lock()
         self._player_written = 0                # payloads sent to the current player
+        self._zoom = preview_zoom.ZoomGesture()  # whether the preview is zoomed, and where
         self._pending_live_off = False          # preview closed while the camera was busy
         self.download_dir = None
         self._vars = {}                         # control label -> tk.StringVar
@@ -410,7 +415,7 @@ class App:
         busy UI from holding up the camera.
         """
         for fn in (self._reader, self._writer, self._watchdog, self._reconnect,
-                   self._stats, self._poll):
+                   self._stats, self._poll, self._preview_mouse):
             threading.Thread(target=fn, daemon=True).start()
 
     # ---- ui helpers
@@ -842,6 +847,95 @@ class App:
         self._epoch += 1                 # reader drops its half-parsed buffer
         self._log("live view stopped")
 
+    # ---- click-to-zoom on the preview
+
+    def _preview_mouse(self):
+        """Watch the mouse for clicks and drags on ffplay's window. See preview_zoom.py.
+
+        _epoch changes whenever the stream starts or stops, and a new stream shows the
+        whole frame, so that is what forgets a zoom.
+        """
+        try:
+            mouse = preview_zoom.Mouse()
+        except (OSError, AttributeError, ValueError) as e:
+            self._log("zoom: mouse unavailable (%s)" % e)
+            return
+        zoom = self._zoom
+        epoch = self._epoch
+        pending = None                   # the newest pan not sent yet
+        next_move = ready = 0.0
+        while self.running:
+            time.sleep(MOUSE_POLL)
+            if epoch != self._epoch:
+                epoch = self._epoch
+                zoom.reset()
+                pending = None
+            presses, releases, x, y = mouse.poll()
+            player = self.player
+            if player is None or player.poll() is not None:
+                zoom.reset()
+                pending = None
+                continue
+            now = time.time()
+            if presses and now >= ready and not self._camera_busy() and not self._live_refused:
+                hit = mouse.window_under(x, y)
+                if hit and hit[0] == player.pid:
+                    zoom.press(x, y, preview_zoom.video_rect(*hit[1:]))
+            pending = zoom.motion(x, y) or pending
+            if releases and zoom.pressing:
+                action = zoom.release(x, y)
+                # the click made ffplay the active app, where Space would pause the video
+                self.root.after(150, self._raise_controls)
+                if action:
+                    pending = None
+                    ready = now + ZOOM_SWITCH_SECONDS
+                    self._switch_zoom(action, epoch)
+            if pending and now >= next_move:
+                next_move = now + ZOOM_MOVE_INTERVAL
+                self._zoom_command(epoch, lambda cam, p=pending: cam.zoom_move(*p))
+                pending = None
+
+    def _switch_zoom(self, action, epoch):
+        """Carry out a zoom in or out; a zoom the camera refuses is forgotten."""
+        if action[0] == "in":
+            reply = self._zoom_command(epoch, lambda cam: cam.zoom_in(*action[1:]))
+        else:
+            reply = self._zoom_command(epoch, lambda cam: cam.zoom_out())
+        self._log("zoom: %s, ack=%s" % (action, reply[1].hex(" ") if reply else "-"))
+        if action[0] == "in" and (reply is None or reply[1] != b"\x00\x00\x00\x00"):
+            self._zoom.reset()
+            self._say("the camera did not zoom in")
+        elif action[0] == "in":
+            self._say("zoomed in - drag to look around, click for the whole frame")
+
+    def _zoom_command(self, epoch, send):
+        """Send one zoom command, unless the stream has changed or the camera is busy.
+
+        Checked again under the camera lock: a zoom command sent to a stopped stream
+        would start it. Never waits long, since this thread is also watching the mouse.
+        """
+        if not self.lock.acquire(timeout=0.3):
+            return None
+        try:
+            if epoch != self._epoch or self.cam is None or self._camera_busy():
+                return None
+            return send(self.cam)
+        except Exception as e:
+            self._log("zoom: %s" % type(e).__name__)
+            return None
+        finally:
+            self.lock.release()
+
+    def _leave_zoom(self):
+        """Back to the whole frame before a shot; firing while zoomed has not been tried."""
+        if not self._zoom.zoomed:
+            return
+        with self.lock:
+            self.cam.zoom_out()
+        self._zoom.reset()
+        self._log("zoom: out for a capture")
+        time.sleep(ZOOM_SWITCH_SECONDS)
+
     def _ensure_session(self):
         """Replay the tether session if one is not established yet.
 
@@ -1229,6 +1323,7 @@ class App:
             token = None
             in_session = False
             try:
+                self._leave_zoom()
                 if self.save_var.get() and not self.download_dir:
                     self._say("no folder chosen - this shot goes to the card only")
                 if self.save_var.get() and self.download_dir and not self.session_ok:
@@ -1697,6 +1792,8 @@ class App:
                 self._log("packets: %s"
                           % {hex(k): v for k, v in cam.pkt_stats.items()})
             text = state if not self._live_pref else "%.1f fps   %s" % (fps, state)
+            if self._zoom.zoomed:
+                text += "   8x zoom"
             name = MODE_NAMES.get(mode, "?")
             accent = MODE_ACCENT.get(mode, "#2b2b2b")
             self.root.after(0, lambda t=text: self.status.configure(text=t))

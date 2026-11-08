@@ -76,11 +76,28 @@ CODE_RELEASE = 0x0001                       # op 1: fire the shutter
 CODE_LIVE_VIEW = 0x0007                     # op 1: start/stop the preview stream
 LIVE_START = bytes([0x0C]) + bytes(9)
 LIVE_STOP = bytes(10)
+CODE_ZOOM_POINT = 0x0050                    # where the zoomed live view is centred
+ZOOM_SCALE = 10000                          # a zoom position's 0.0 - 1.0 is sent as 0 - this
 
 EVT_CAPTURE = 0x40                          # capture offered to the host (tether token)
 EVT_FILE = 0x45                             # file written to the card
 
 NAMES = {}
+
+
+def zoom_point(x, y):
+    """The packed position of a zoomed live view: y in the high half, x in the low.
+
+    x and y run from 0.0 to 1.0 across the frame and name the centre of the zoomed area.
+    """
+    x = min(max(x, 0.0), 1.0)
+    y = min(max(y, 0.0), 1.0)
+    return (round(y * ZOOM_SCALE) << 16) | round(x * ZOOM_SCALE)
+
+
+def zoom_in_value(x, y):
+    """The live-view command value that switches the stream to zoomed, centred on x, y."""
+    return bytes([LIVE_START[0] + 1, 0]) + struct.pack("<I", zoom_point(x, y)) + bytes(4)
 
 
 def _load_table():
@@ -653,6 +670,18 @@ class Camera:
         to the host while the tether session is still active.
         """
         return self.call(OP_CMD, CODE_LIVE_VIEW, LIVE_STOP, retries=0)
+
+    def zoom_in(self, x, y):
+        """Switch the running stream to the zoomed view, about 8x, centred on x, y."""
+        return self.call(OP_CMD, CODE_LIVE_VIEW, zoom_in_value(x, y), retries=0)
+
+    def zoom_out(self):
+        """Switch the running stream back to the whole frame."""
+        return self.call(OP_CMD, CODE_LIVE_VIEW, LIVE_START, retries=0)
+
+    def zoom_move(self, x, y):
+        """Move the zoomed view, seamlessly. Only while zoomed."""
+        return self.call(OP_WRITE, CODE_ZOOM_POINT, b"I1,%d" % zoom_point(x, y), retries=0)
 
     def storage(self, expected=2770004):
         """List the card. The blob arrives on 0x84, possibly in several reads."""
